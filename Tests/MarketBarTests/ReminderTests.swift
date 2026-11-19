@@ -719,6 +719,46 @@ final class UnreadStateTests: XCTestCase {
         XCTAssertEqual(displayed, fetched)
     }
 
+    /// 只有「辅助功能 API 被禁用」才是权限问题。
+    ///
+    /// ⚠️ 这条钉的是用户实际踩到的坑：他自己把**微信的菜单栏图标关掉了**，
+    /// 于是 `AXExtrasMenuBar` 返回 -25212（kAXErrorNoValue，「值不存在」）。
+    /// 旧代码把这当成「读不到」，徽标显示「!」，点一下还跳到辅助功能设置 ——
+    /// 用户去系统设置看到明明勾着，就以为「重新授权也不生效」
+    func testOnlyAPIDisabledCountsAsAPermissionFailure() {
+        XCTAssertEqual(UnreadBadge.failureState(.apiDisabled), .unavailable, "-25211 才是权限问题")
+
+        // -25212：「请求的值不存在」= 微信现在没有菜单栏图标
+        XCTAssertEqual(UnreadBadge.failureState(.noValue), .none)
+        // 其余 AX 失败也不该冒充权限问题
+        XCTAssertEqual(UnreadBadge.failureState(.cannotComplete), .none)
+        XCTAssertEqual(UnreadBadge.failureState(.invalidUIElement), .none)
+        XCTAssertEqual(UnreadBadge.failureState(.attributeUnsupported), .none)
+    }
+
+    /// 微信关着**不等于**读不到。以前两者共用 `.unavailable`，于是关掉微信时
+    /// 徽标显示「!」、点一下还跳到辅助功能设置 —— 用户会以为权限坏了
+    func testClosedWeChatIsNotCountedAsAReadFailure() {
+        let closed = UnreadBadge.Counts(weChat: .notRunning, weChatSecond: .notRunning)
+        XCTAssertFalse(closed.isUnavailable, "没开微信不该算「读失败」")
+
+        // 也不该沿用上一次的数字：微信关了，那个数字已经不是真的了
+        let displayed = UnreadBadge.displayed(
+            closed,
+            previous: UnreadBadge.Counts(weChat: .count(6), weChatSecond: .none),
+            failures: 0,
+            tolerance: 3
+        )
+        XCTAssertEqual(displayed, closed, "关掉微信应该回到灰圈，而不是留着旧的未读数")
+    }
+
+    /// 一边关着、一边读不到时，读不到的那边仍要保留「!」
+    func testReadFailureOnTheRunningSideStillShows() {
+        let mixed = UnreadBadge.Counts(weChat: .notRunning, weChatSecond: .unavailable)
+        XCTAssertFalse(mixed.isUnavailable, "只有一边读不到，不算整体失败")
+        XCTAssertEqual(mixed.weChatSecond, .unavailable, "在跑的那边读不到仍然要标出来")
+    }
+
     /// 一次瞬时失败不该让红数字闪成灰圈：先沿用上一次的显示
     func testKeepsPreviousOnTransientFailure() {
         let previous = UnreadBadge.Counts(weChat: .count(6), weChatSecond: .none)

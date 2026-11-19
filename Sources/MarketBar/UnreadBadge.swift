@@ -17,6 +17,13 @@ import ApplicationServices
 enum UnreadState: Equatable {
     case count(Int)
     case none
+    /// 微信**没开着**。
+    ///
+    /// ⚠️ 必须和 `.unavailable` 分开。以前两者共用 `.unavailable`，于是「微信关着」
+    /// 在界面上显示成「!」，点一下还跳到辅助功能设置 —— 用户会以为权限坏了，
+    /// 去系统设置里看到明明勾着，就得出「重新授权也不生效」这种结论（实际根本不是权限问题）
+    case notRunning
+    /// 辅助功能 API 被禁用（没授权）。**只有这一种情况才算**，见 `failureState`
     case unavailable
 }
 
@@ -58,7 +65,8 @@ enum UnreadBadge {
         }
     }
 
-    /// 徽标被点时该干什么：读不到就去要权限，其余情况打开对应的微信
+    /// 徽标被点时该干什么：**读不到**才去要权限，其余（含「微信没开」）都去打开微信。
+    /// 「微信没开」走 activate —— 它没在跑时会顺手把微信启动起来
     @MainActor
     static func handleBadgeClick(state: UnreadState, bundleID: String) {
         guard state != .unavailable else {
@@ -111,7 +119,8 @@ enum UnreadBadge {
     /// 读两个微信的未读数
     @MainActor
     static func fetch() -> Counts {
-        var counts = Counts()
+        // 先当作「没开」；下面只在进程确实在跑时才去读，读失败才是 `.unavailable`
+        var counts = Counts(weChat: .notRunning, weChatSecond: .notRunning)
         for app in NSWorkspace.shared.runningApplications {
             guard let bundleID = app.bundleIdentifier else { continue }
             switch bundleID {
@@ -135,24 +144,43 @@ enum UnreadBadge {
         let appElement = AXUIElementCreateApplication(pid)
 
         var extrasRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
+        let extrasError = AXUIElementCopyAttributeValue(
             appElement, "AXExtrasMenuBar" as CFString, &extrasRef
-        ) == .success, let extrasRef else { return .unavailable }
+        )
+        guard extrasError == .success, let extrasRef else { return failureState(extrasError) }
         let extrasBar = extrasRef as! AXUIElement
 
         var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
+        let childrenError = AXUIElementCopyAttributeValue(
             extrasBar, kAXChildrenAttribute as CFString, &childrenRef
-        ) == .success, let items = childrenRef as? [AXUIElement] else { return .unavailable }
+        )
+        guard childrenError == .success, let items = childrenRef as? [AXUIElement] else {
+            return failureState(childrenError)
+        }
 
         for item in items {
             var titleRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleRef) == .success,
-               let count = count(fromStatusTitle: titleRef as? String) {
+            let titleError = AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleRef)
+            if titleError == .success, let count = count(fromStatusTitle: titleRef as? String) {
                 return .count(count)
             }
+            if titleError == .apiDisabled { return .unavailable }
         }
         return .none
+    }
+
+    /// AX 失败该算成什么。
+    ///
+    /// ⚠️ **只有 `kAXErrorAPIDisabled`（-25211，「API 被禁用」）才是权限问题。**
+    /// 其余失败——尤其是 `kAXErrorNoValue`（-25212，「请求的值不存在」）——意思是
+    /// **这个 app 现在没有那个东西**，最常见的就是微信没有菜单栏图标
+    /// （WeChat 4.2 实测：`AXExtrasMenuBar` 返回 -25212）。
+    ///
+    /// 以前一律当 `.unavailable`，于是微信没有菜单栏图标时徽标显示「!」，
+    /// 点一下还跳到辅助功能设置 —— 用户去系统设置看到明明勾着，就得出
+    /// 「重新授权也不生效」的结论（实际根本不是权限问题）。
+    static func failureState(_ error: AXError) -> UnreadState {
+        error == .apiDisabled ? .unavailable : .none
     }
 }
 
@@ -200,15 +228,15 @@ final class UnreadCountBadgeView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// 有未读：红底 + 数字（超过 99 显示 99+）；没有未读：灰圈（仍可点击打开微信）；
-    /// 读不到：深一号的圈 + 「!」，和「没有未读」区分开
+    /// 有未读：红底 + 数字（超过 99 显示 99+）；没有未读**或微信没开**：灰圈
+    /// （仍可点击打开微信）；读不到：深一号的圈 + 「!」，和前面两种区分开
     func update(_ state: UnreadState) {
         self.state = state
         switch state {
         case .count(let count):
             label.stringValue = count > 99 ? "99+" : "\(count)"
             layer?.backgroundColor = NSColor(calibratedRed: 0.92, green: 0.22, blue: 0.2, alpha: 1).cgColor
-        case .none:
+        case .none, .notRunning:
             label.stringValue = ""
             layer?.backgroundColor = NSColor(white: 0.45, alpha: 0.55).cgColor
         case .unavailable:
