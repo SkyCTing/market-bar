@@ -29,6 +29,13 @@ final class AlertPresenter {
     /// 该错过的已经错过了，气泡只是快过一遍，后面还有合并弹窗兜底
     var replayBubbleInterval: TimeInterval = 6
 
+    /// 全屏红色抖动警告怎么显示 / 收起。默认走 `WarningOverlayController`；
+    /// 测试换掉这两个闭包，既不弹真窗口也能断言「该不该响」「关没关」
+    var screenWarningPresenter: ((_ title: String, _ body: String) -> Void)?
+    var screenWarningDismisser: (() -> Void)?
+
+    private var warningOverlay: WarningOverlayController?
+
     /// 顺延回来之前问一句「这条提醒还在不在」。
     /// 定时提醒查 `ReminderStore`、价格提醒查 `PriceAlertStore`，所以由持有方注入 ——
     /// 否则删掉的提醒会照样弹（幽灵提醒）
@@ -80,6 +87,12 @@ final class AlertPresenter {
             }
         }
 
+        // 只有全屏警告（或气泡 + 全屏警告）：直接放，不用等确认
+        if methods.contains(.screenWarning), !methods.contains(.alert) {
+            presentScreenWarning(title: title, body: body)
+            return
+        }
+
         guard methods.contains(.alert) else { return }
 
         // 只勾了弹窗：直接弹（用户就是要被拦住，气泡没必要先飘一下）
@@ -114,6 +127,26 @@ final class AlertPresenter {
         visibleBubbleKey = nil
         for timer in snoozeTimers.values { timer.invalidate() }
         snoozeTimers.removeAll()
+        dismissScreenWarning()
+    }
+
+    private func presentScreenWarning(title: String, body: String) {
+        // 声音由 WarningOverlayController 循环播放，这里不再单独响一次
+        if let screenWarningPresenter {
+            screenWarningPresenter(title, body)
+            return
+        }
+        let overlay = warningOverlay ?? WarningOverlayController()
+        warningOverlay = overlay
+        overlay.present(title: title, body: body)
+    }
+
+    private func dismissScreenWarning() {
+        if let screenWarningDismisser {
+            screenWarningDismisser()
+            return
+        }
+        warningOverlay?.dismiss()
     }
 
     /// 点击气泡或人物只确认当前显示的那条，不取消其它提醒或已经顺延的定时器。
@@ -154,7 +187,8 @@ final class AlertPresenter {
         // 和 stillValid 现有行为一致（ReminderCenter.swift:69/133、本文件顺延那处）
         let live = items.filter { stillValid?($0.key) ?? true }
         replayBubbles = live.filter { $0.methods.contains(.bubble) }
-        replayModalItems = live.filter { $0.methods.contains(.alert) }
+        // 全屏警告不是气泡，跟需要拦住人的弹窗归到同一批（最后统一呈现）
+        replayModalItems = live.filter { $0.methods.contains(.alert) || $0.methods.contains(.screenWarning) }
         guard !replayBubbles.isEmpty || !replayModalItems.isEmpty else { return }
         isReplaying = true
         advanceReplay()
@@ -210,10 +244,14 @@ final class AlertPresenter {
         replayModalItems = []
         guard !items.isEmpty else { return }
 
-        // 只有一条就退回普通弹窗：它带着「10 分钟后再提醒」，
-        // 为一条也搞个「汇总」框没意义
+        // 只有一条就退回普通呈现：它带着「10 分钟后再提醒」，
+        // 为一条也搞个「汇总」框没意义。只有全屏警告时照旧用全屏警告
         if items.count == 1, let only = items.first {
-            presentModal(title: only.title, body: only.body, methods: only.methods, key: only.key)
+            if only.methods.contains(.alert) || !only.methods.contains(.screenWarning) {
+                presentModal(title: only.title, body: only.body, methods: only.methods, key: only.key)
+            } else {
+                presentScreenWarning(title: only.title, body: only.body)
+            }
             return
         }
         presentMergedModal(items)
@@ -283,6 +321,11 @@ final class AlertPresenter {
         let modalStartedAt = Date()
         let response = modalResponseProvider?(alert) ?? alert.runModal()
         onModalFinished?(modalStartedAt, Date())
+
+        // 同时勾了全屏警告：等弹窗被处理完再盖上来，否则弹窗会被全屏层压住
+        if methods.contains(.screenWarning) {
+            presentScreenWarning(title: title, body: body)
+        }
 
         guard response == .alertSecondButtonReturn else {
             snoozeCounts[key] = 0

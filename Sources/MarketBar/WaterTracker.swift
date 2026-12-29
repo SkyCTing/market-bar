@@ -160,6 +160,11 @@ enum WaterSchedule {
     /// "3/8"
     static func text(drunk: Int, cups: Int) -> String { "\(drunk)/\(cups)" }
 
+    /// 喝水提醒的正文。杯号从 0 起
+    static func alertBody(cup: Int, drunk: Int, cups: Int) -> String {
+        "快起来走走吧，身体报警了 · 第 \(cup + 1) 杯 · 今天 \(drunk)/\(cups)"
+    }
+
     /// yyyy-MM-dd
     static func dayString(for date: Date, calendar: Calendar = TradingSession.calendar) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)

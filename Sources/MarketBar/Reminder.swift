@@ -18,17 +18,19 @@ struct Reminder: Codable, Equatable, Identifiable, Sendable {
         static let bubble = Methods(rawValue: 1 << 0)
         /// 置顶模态框（会阻塞主线程一整轮刷新，能不弹就不弹）
         static let alert = Methods(rawValue: 1 << 1)
+        /// 全屏红色抖动警告（电影里那种 WARNING）。目前只有「8 杯水」会设置它
+        static let screenWarning = Methods(rawValue: 1 << 2)
 
         /// 两个都开 —— 也就是「先气泡，60 秒没人理再弹窗」那条路
         static let `default`: Methods = [.bubble, .alert]
 
         var title: String {
-            switch (contains(.bubble), contains(.alert)) {
-            case (true, true): return "宠物提示 + 弹窗"
-            case (true, false): return "宠物提示"
-            case (false, true): return "弹窗"
-            case (false, false): return "不提醒"
-            }
+            let parts: [String] = [
+                contains(.bubble) ? "宠物提示" : nil,
+                contains(.alert) ? "弹窗" : nil,
+                contains(.screenWarning) ? "全屏警告" : nil,
+            ].compactMap { $0 }
+            return parts.isEmpty ? "不提醒" : parts.joined(separator: " + ")
         }
 
         init(rawValue: Int) { self.rawValue = rawValue }

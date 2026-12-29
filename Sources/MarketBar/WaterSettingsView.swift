@@ -32,6 +32,11 @@ final class WaterSettingsView: NSView {
         target: nil,
         action: nil
     )
+    private let warningCheckbox = NSButton(
+        checkboxWithTitle: "全屏红色警告（抖动，电影那种 WARNING）",
+        target: nil,
+        action: nil
+    )
 
     /// 原样带过来，保存时只在上面改几项（尤其 `alertKey` 不能动，见 WaterPlan）
     private let original: WaterPlan
@@ -41,7 +46,7 @@ final class WaterSettingsView: NSView {
         // 高度按**最多**杯数留 —— NSAlert 不会因为里面换了个子视图就重新量尺寸，
         // 所以不能按当前杯数动态改高度
         let maxRows = Int(ceil(Double(WaterPlan.cupRange.upperBound) / Double(Self.columns)))
-        let height = 210 + CGFloat(maxRows) * Self.rowHeight
+        let height = 232 + CGFloat(maxRows) * Self.rowHeight
         super.init(frame: NSRect(x: 0, y: 0, width: 400, height: height))
         buildLayout()
         apply(plan)
@@ -76,7 +81,8 @@ final class WaterSettingsView: NSView {
         var methods: Reminder.Methods = []
         if bubbleCheckbox.state == .on { methods.insert(.bubble) }
         if alertCheckbox.state == .on { methods.insert(.alert) }
-        // 两个都不勾就没法提醒了。界面上取消不掉（见 methodChanged），这里再兜一层
+        if warningCheckbox.state == .on { methods.insert(.screenWarning) }
+        // 都不勾就没法提醒了。界面上取消不掉（见 methodChanged），这里再兜一层
         return methods.isEmpty ? .bubble : methods
     }
 
@@ -170,10 +176,11 @@ final class WaterSettingsView: NSView {
         }
 
         // ── 提醒方式
-        rowLabel("提醒方式", x: 0, y: 76)
-        bubbleCheckbox.frame = NSRect(x: 64, y: 78, width: 320, height: 18)
-        alertCheckbox.frame = NSRect(x: 64, y: 56, width: 320, height: 18)
-        for checkbox in [bubbleCheckbox, alertCheckbox] {
+        rowLabel("提醒方式", x: 0, y: 98)
+        bubbleCheckbox.frame = NSRect(x: 64, y: 100, width: 320, height: 18)
+        alertCheckbox.frame = NSRect(x: 64, y: 78, width: 320, height: 18)
+        warningCheckbox.frame = NSRect(x: 64, y: 56, width: 320, height: 18)
+        for checkbox in [bubbleCheckbox, alertCheckbox, warningCheckbox] {
             checkbox.target = self
             checkbox.action = #selector(methodChanged(_:))
             addSubview(checkbox)
@@ -200,9 +207,17 @@ final class WaterSettingsView: NSView {
         cupsField.stringValue = "\(plan.cups)"
         cupsStepper.integerValue = plan.cups
 
-        let methods = plan.methods.isEmpty ? Reminder.Methods.bubble : plan.methods
-        bubbleCheckbox.state = methods.contains(.bubble) ? .on : .off
-        alertCheckbox.state = methods.contains(.alert) ? .on : .off
+        if plan.methods.contains(.screenWarning) {
+            // 全屏警告是独占的：它本身就是一种完整的呈现方式
+            warningCheckbox.state = .on
+            bubbleCheckbox.state = .off
+            alertCheckbox.state = .off
+        } else {
+            warningCheckbox.state = .off
+            let methods = plan.methods.isEmpty ? Reminder.Methods.bubble : plan.methods
+            bubbleCheckbox.state = methods.contains(.bubble) ? .on : .off
+            alertCheckbox.state = methods.contains(.alert) ? .on : .off
+        }
 
         fillCupPickers(plan.cupMinutes)
     }
@@ -267,8 +282,21 @@ final class WaterSettingsView: NSView {
     }
 
     @objc private func methodChanged(_ sender: NSButton) {
-        // 两个都不勾就没法提醒了：把刚被取消的那个弹回去
-        if bubbleCheckbox.state == .off, alertCheckbox.state == .off {
+        if sender === warningCheckbox {
+            if sender.state == .on {
+                // 全屏警告和其他方式互斥：选了它就不用再冒气泡 / 弹模态框
+                bubbleCheckbox.state = .off
+                alertCheckbox.state = .off
+            } else if bubbleCheckbox.state == .off, alertCheckbox.state == .off {
+                // 一个都不剩就没法提醒了，弹回去
+                sender.state = .on
+            }
+            return
+        }
+        if sender.state == .on {
+            warningCheckbox.state = .off
+        } else if bubbleCheckbox.state == .off, alertCheckbox.state == .off, warningCheckbox.state == .off {
+            // 一个都不剩就没法提醒了：把刚被取消的那个弹回去
             sender.state = .on
         }
     }

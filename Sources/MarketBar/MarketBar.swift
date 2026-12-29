@@ -717,6 +717,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         meetingHotKey = loadHotKey(forKey: SettingsKey.meetingHotKey, fallback: KeyCombo.defaultMeeting)
         applyHotKeys()
         refreshHolidaysIfNeeded()
+        // 本地验证用：`MarketBar --test-water-warning` 启动后直接触发一次全屏警告
+        if CommandLine.arguments.contains("--test-water-warning") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                self?.testWaterWarning()
+            }
+        }
         Task {
             await self.refreshPrice()
         }
@@ -1570,6 +1577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle.state = waterTracker.isEnabled ? .on : .off
         submenu.addItem(toggle)
         submenu.addItem(makeAddItem(title: "设置…", action: #selector(showWaterSettings)))
+        submenu.addItem(makeAddItem(title: "测试：全屏警告", action: #selector(testWaterWarning)))
 
         menu.setSubmenu(submenu, for: item)
         return item
@@ -1591,8 +1599,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let cups = waterTracker.plan.effectiveCups
         reminderCenter.presenter.fire(
             title: "该喝水了",
-            body: "第 \(cup + 1) 杯 · 今天 \(drunk)/\(cups)",
+            body: WaterSchedule.alertBody(cup: cup, drunk: drunk, cups: cups),
             methods: waterTracker.plan.methods,
+            key: waterTracker.alertKey
+        )
+    }
+
+    /// 菜单里的本地测试：不用等到点，直接按当前进度预览一次全屏警告
+    @objc private func testWaterWarning() {
+        let drunk = waterTracker.progress.drunk
+        let cups = waterTracker.plan.effectiveCups
+        reminderCenter.presenter.fire(
+            title: "该喝水了",
+            body: WaterSchedule.alertBody(cup: min(drunk, max(cups - 1, 0)), drunk: drunk, cups: cups),
+            methods: .screenWarning,
             key: waterTracker.alertKey
         )
     }

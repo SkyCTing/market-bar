@@ -116,6 +116,13 @@ final class WaterScheduleTests: XCTestCase {
         XCTAssertEqual(WaterSchedule.text(drunk: 3, cups: 8), "3/8")
     }
 
+    func testAlertBodyIncludesWalkPromptAndProgress() {
+        XCTAssertEqual(
+            WaterSchedule.alertBody(cup: 2, drunk: 2, cups: 8),
+            "快起来走走吧，身体报警了 · 第 3 杯 · 今天 2/8"
+        )
+    }
+
     // MARK: - 自定义每一杯的时刻
 
     private func custom(_ minutes: [Int]) -> WaterPlan {
